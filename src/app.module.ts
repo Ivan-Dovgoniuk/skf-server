@@ -1,10 +1,8 @@
 import { Module } from '@nestjs/common';
-import { DataController } from './data/data.controller';
-import { DataService } from './data/data.service';
+import { DataModule } from './data/data.module';
+import { ModbusModule } from './modbus/modbus.module';
 
 @Module({
-  imports: [],
-  controllers: [DataController],
-  providers: [DataService],
+  imports: [DataModule, ModbusModule],
 })
 export class AppModule {}

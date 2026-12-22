@@ -1,39 +1,80 @@
-const REGISTER_MAP: Record<number, { name: string; multiplier: number; measureItem: string; dataLength?: number }> = {
+export type RegisterProfile = 'basic' | 'transformer';
 
-    4000: { name: 'voltageL1', multiplier: 0.1, measureItem: 'V' },
-    4001: { name: 'voltageL2', multiplier: 0.1, measureItem: 'V' },
-    4002: { name: 'voltageL3', multiplier: 0.1, measureItem: 'V' },
-    4003: { name: 'minVoltageL1', multiplier: 0.1, measureItem: 'V' },
-    4004: { name: 'minVoltageL2', multiplier: 0.1, measureItem: 'V' },
-    4005: { name: 'minVoltageL3', multiplier: 0.1, measureItem: 'V' },
-    4006: { name: 'maxVoltageL1', multiplier: 0.1, measureItem: 'V' },
-    4007: { name: 'maxVoltageL2', multiplier: 0.1, measureItem: 'V' },
-    4008: { name: 'maxVoltageL3', multiplier: 0.1, measureItem: 'V' },
-    4009: { name: 'avgVoltageL1', multiplier: 0.1, measureItem: 'V' },
-    4010: { name: 'avgVoltageL2', multiplier: 0.1, measureItem: 'V' },
-    4011: { name: 'avgVoltageL3', multiplier: 0.1, measureItem: 'V' },
-  
-    4024: { name: 'currentL1', multiplier: 0.001, measureItem: 'A' },
-    4025: { name: 'currentL2', multiplier: 0.001, measureItem: 'A' },
-    4026: { name: 'currentL3', multiplier: 0.001, measureItem: 'A' },
-    4040: { name: 'frequencyL1', multiplier: 0.01, measureItem: 'Hz' },
-  
-    4043: { name: 'pfL1', multiplier: 0.001, measureItem: '' },
-    4044: { name: 'pfL2', multiplier: 0.001, measureItem: '' },
-    4045: { name: 'pfL3', multiplier: 0.001, measureItem: '' },
-    4046: { name: 'pfTotal', multiplier: 0.001, measureItem: '' },
-  
-    4047: { name: 'cosPhiL1', multiplier: 0.001, measureItem: '' },
-    4048: { name: 'cosPhiL2', multiplier: 0.001, measureItem: '' },
-    4049: { name: 'cosPhiL3', multiplier: 0.001, measureItem: '' },
-  
-    4050: { name: 'unbalanceVoltage', multiplier: 0.001, measureItem: '%' },
-    4051: { name: 'unbalanceCurrent', multiplier: 0.001, measureItem: '%' },
-  
-    4140: { name: 'activePowerL1', multiplier: 0.001, measureItem: 'W', dataLength: 2 },
-    4146: { name: 'totalActivePower', multiplier: 0.001, measureItem: 'W', dataLength: 2 },
-  
-    4222: { name: 'totalImportEnergy', multiplier: 1, measureItem: 'Wh', dataLength: 4 },
+export const MEASUREMENTS = { address: 4000, count: 54 };
+export const POWER = { address: 4140, count: 8 };
+export const ENERGY = { address: 4222, count: 4 };
+
+export function decodeRegisters(
+  measurements: Buffer,
+  power: Buffer,
+  energy: Buffer,
+  profile: RegisterProfile,
+) {
+  const offset = (address: number) => (address - MEASUREMENTS.address) * 2;
+  const unsigned = (address: number) =>
+    measurements.readUInt16BE(offset(address));
+  const ctr = unsigned(4052);
+  const vtrTenths = unsigned(4053);
+  if (!ctr || !vtrTenths)
+    throw new Error('Invalid TPM-04SH transformer ratios');
+
+  const voltage = (address: number) => ({
+    value: (unsigned(address) * vtrTenths) / 100,
+    unit: 'V',
+  });
+  const current = (address: number) => ({
+    value: (unsigned(address) * ctr) / 1000,
+    unit: 'A',
+  });
+  const factor = (address: number) => ({
+    value: measurements.readInt16BE(offset(address)) / 1000,
+    unit: '',
+  });
+  // TENSE publishes two scaling tables for the same register addresses.
+  const unbalance = (address: number) => ({
+    value: unsigned(address) / (profile === 'basic' ? 1000 : 100),
+    unit: '%',
+  });
+  const watts = (address: number) => {
+    const raw = power.readInt32BE((address - POWER.address) * 2);
+    return {
+      value: profile === 'basic' ? raw / 1000 : (raw * ctr * vtrTenths) / 10,
+      unit: 'W',
+    };
   };
+  const wh = energy.readBigUInt64BE(0);
 
-  export default REGISTER_MAP;
+  return {
+    voltageL1: voltage(4000),
+    voltageL2: voltage(4001),
+    voltageL3: voltage(4002),
+    minVoltageL1: voltage(4003),
+    minVoltageL2: voltage(4004),
+    minVoltageL3: voltage(4005),
+    maxVoltageL1: voltage(4006),
+    maxVoltageL2: voltage(4007),
+    maxVoltageL3: voltage(4008),
+    avgVoltageL1: voltage(4009),
+    avgVoltageL2: voltage(4010),
+    avgVoltageL3: voltage(4011),
+    currentL1: current(4024),
+    currentL2: current(4025),
+    currentL3: current(4026),
+    frequencyL1: { value: unsigned(4040) / 100, unit: 'Hz' },
+    pfL1: factor(4043),
+    pfL2: factor(4044),
+    pfL3: factor(4045),
+    pfTotal: factor(4046),
+    cosPhiL1: factor(4047),
+    cosPhiL2: factor(4048),
+    cosPhiL3: factor(4049),
+    unbalanceVoltage: unbalance(4050),
+    unbalanceCurrent: unbalance(4051),
+    activePowerL1: watts(4140),
+    totalActivePower: watts(4146),
+    totalImportEnergy: {
+      value: wh <= Number.MAX_SAFE_INTEGER ? Number(wh) : wh.toString(),
+      unit: 'Wh',
+    },
+  };
+}

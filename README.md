@@ -23,7 +23,61 @@
 
 ## Description
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+SKF Server зберігає останні показники в пам’яті й надає HTTP API на порту 3002. Без `MODBUS_HOST` працює лише HTTP API.
+
+## TENSE TPM-04SH через VKModule ENET-485
+
+1. У [ENET-485](https://vkmodule.com.ua/Converter/ConverterENET485.html) встановіть TCP Server, локальний порт 502, Modbus mode → Simple protocol convertion mode та увімкніть MODBUS TCP to RTU. Цей режим розрахований на одного клієнта опитування.
+2. Узгодьте налаштування RS-485 конвертера та [аналізатора](https://eleksun.com.ua/sites/default/files/book_pdf/user_manual_tpm_04sh_eng.pdf). Заводські параметри TPM-04SH — 9600 біт/с, 8N1, ID 1. Кожен прилад на одній шині повинен мати окремий ID.
+3. У корені проєкту створіть або відредагуйте локальний файл `.env`. Замініть IP у прикладі на адресу свого шлюзу.
+
+```dotenv
+MODBUS_HOST=192.168.1.100
+MODBUS_PORT=502
+MODBUS_UNIT_IDS=1
+MODBUS_POLL_MS=3000
+MODBUS_TIMEOUT_MS=2000
+MODBUS_PROFILE=basic
+```
+
+Запустіть сервер з кореня проєкту (Node.js 22).
+
+```sh
+npm ci
+npm run build
+npm run start:prod
+```
+
+| Змінна середовища | Типове значення | Призначення |
+| --- | --- | --- |
+| `MODBUS_HOST` | відсутнє | IP або ім’я шлюзу без протоколу та порту |
+| `MODBUS_PORT` | 502 | TCP-порт обміну Modbus |
+| `MODBUS_UNIT_IDS` | 1 | ID від 1 до 247 через кому, наприклад `1,2,7` |
+| `MODBUS_POLL_MS` | 3000 | Пауза після повного циклу опитування всіх ID, мс |
+| `MODBUS_TIMEOUT_MS` | 2000 | Тайм-аут підключення та кожного читання, мс |
+| `MODBUS_PROFILE` | basic | Формули перерахунку для всіх приладів на шлюзі |
+
+Усі команди запуску автоматично завантажують `.env`. Змінні середовища процесу мають пріоритет. Після редагування файлу перезапустіть сервер. Якщо `MODBUS_HOST` порожній або відсутній, опитування вимкнено. Кореневий `.env` можна додати до Git, тому зберігайте секрети окремо.
+
+### Перевірка показників
+
+```sh
+curl http://localhost:3002/api/by-id/1
+curl http://localhost:3002/api/all
+```
+
+Сервер послідовно читає holding registers (FC03) за десятковими адресами 4000–4053, 4140–4147 і 4222–4225. Запис у прилади не виконується. CTR береться з 4052, VTR — з 4053 з множником 0,1. Звірте потужність під навантаженням та небаланс із дисплеєм приладу. У таблицях TENSE є дві версії масштабування.
+
+| Профіль | Активна потужність, Вт | Небаланс, % |
+| --- | --- | --- |
+| [basic](https://www.nwp-shop.de/mediafiles/Sonstiges/TPM-04_-04SH_-04SH-DL/Modbus%20Register%20TPM-04%20SH%20SH-DL.pdf) | raw × 0,001 | raw × 0,001 |
+| [transformer](https://storage.ua.prom.st/2604321_tense_register_tables_tpm___es_esh_tpm_04_04sh_2.pdf) | raw × CTR × VTR | raw × 0,01 |
+
+Значення `totalImportEnergy.value` у Вт·год повертається числом, а понад `Number.MAX_SAFE_INTEGER` — десятковим рядком для збереження точності UInt64.
+
+До першого успішного циклу `GET /api/by-id/:id` повертає 404, якщо для цього ID ще немає даних. При помилці зберігаються попередні показники та їхній `timestamp`. Перевіряйте час, щоб відрізнити останнє успішне читання від поточного. Сервер повторно підключається автоматично.
+
+`POST /api` приймає JSON або попередній упакований бінарний формат з `X-Data-ID`. ID спільні для HTTP і Modbus, тому запис з тим самим ID замінює попередні дані. `DELETE /api` очищає пам’ять, подальше опитування знову наповнює її.
 
 ## Project setup
 

@@ -1,12 +1,16 @@
 import { NestFactory } from '@nestjs/core';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { AppModule } from './app.module';
-import * as bodyParser from 'body-parser';
+import { configureApp } from './configure-app';
 
 async function bootstrap() {
+  const envFile = resolve(__dirname, '..', '.env');
+  if (existsSync(envFile)) process.loadEnvFile(envFile);
+
   const app = await NestFactory.create(AppModule);
-
-  app.use('/api', bodyParser.raw({ type: 'application/octet-stream', limit: '1mb' }));
-
+  configureApp(app);
+  app.enableShutdownHooks();
   await app.listen(3002);
 }
-bootstrap();
+void bootstrap();
